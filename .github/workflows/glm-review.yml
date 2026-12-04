@@ -23,7 +23,10 @@ jobs:
     # Then: only review substantial changes (5+ files, or 20+ additions/deletions).
     if: |
       github.event.pull_request.user.type == 'User' &&
-      github.event.sender.type == 'User'
+      github.event.sender.type == 'User' &&
+      (github.event.pull_request.changed_files >= 5 ||
+       github.event.pull_request.additions >= 20 ||
+       github.event.pull_request.deletions >= 20)
     # Local path, not `frankbria/glm-review/.github/workflows/review.yml@main`
     # as consuming repos use. A local call resolves against the caller's own
     # commit, so a PR here is reviewed by the review.yml *in that PR* rather
@@ -42,4 +45,6 @@ jobs:
       pull-requests: write
     # Reviewers run in this order; set any subset. A missing one is skipped.
     secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
       MODEL_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
