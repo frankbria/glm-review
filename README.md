@@ -225,7 +225,8 @@ Three things worth knowing:
   reproduce, one level up, exactly the silence this tool exists to end.
 
 Run it locally against a working tree — useful when changing `review.yml` itself,
-since the pushed callee is not yet the one you are editing:
+since the pushed callee is not yet the one you are editing. It needs Python 3 and PyYAML
+(`pip install pyyaml`):
 
 ```sh
 python3 scripts/check_workflow_calls.py --callee-root . --strict \
@@ -239,11 +240,29 @@ checker that only ever passes on correct input proves nothing.
 
 ## How it works
 
-- `review.yml` runs `anthropics/claude-code-action` with `ANTHROPIC_BASE_URL` set to the `base_url` input (default `https://api.z.ai/api/anthropic`), so all usage bills to that provider. There are no Anthropic charges unless you point it at Anthropic. Claude Code's background calls to a "haiku" model id are pinned to `model` as well (`ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`), because non-Anthropic endpoints reject that id.
+Codex runs through `openai/codex-action` and bills to your OpenAI key. Kimi and the last reviewer both run through `claude-code-action`, Kimi against Kimi Code's endpoint. Unless a bullet says otherwise, the details below are about the last reviewer, the `base_url` provider.
+
+- For the last reviewer, `review.yml` runs `anthropics/claude-code-action` with `ANTHROPIC_BASE_URL` set to the `base_url` input (default `https://api.z.ai/api/anthropic`), so its usage bills to that provider. There are no Anthropic charges unless you point it at Anthropic. Claude Code's background calls to a "haiku" model id are pinned to `model` as well (`ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`), because non-Anthropic endpoints reject that id.
 - Inline comments use the action's built-in `github_inline_comment` MCP tool; the model is restricted to read-only `gh pr` commands otherwise. `--allowedTools` is *additive* to the action's own defaults rather than a replacement for them, so the write verbs it silently re-adds (`Write`, `Edit`, `git add|commit|rm`) are denied explicitly via `--disallowedTools`.
-- Each run uploads its execution transcript as a workflow artifact (`glm-review-transcript-<run>`, 14-day retention). The workflow log records tool calls but not model turns, so this is the only record of *why* a review said what it said. The artifact inherits the calling repo's visibility and contains the PR diff plus any file the reviewer opened — set `upload_transcript: false` where that is not acceptable.
+- The Kimi and last-reviewer steps each upload their execution transcript as a workflow artifact (`kimi-review-transcript-<run id>-<attempt>` and `glm-review-transcript-<run id>-<attempt>`, 14-day retention). The workflow log records tool calls but not model turns, so this is the only record of *why* a review said what it said. The artifact inherits the calling repo's visibility and contains the PR diff plus any file the reviewer opened — set `upload_transcript: false` where that is not acceptable.
 - Four limits bound a review, and they nest deliberately: a 20-minute per-request `API_TIMEOUT_MS` < a 35-minute timeout on the review *step* < an 80-minute job timeout (Kimi and Z.ai can both run in one job), with `--max-turns 60` inside all of them. Each inner limit exists so the outer one never has to fire, because each outer limit destroys more evidence than the one inside it. The turn cap is the one meant to bind — turns cost roughly 22s each, and measured 60-turn reviews on this repo ran 14m10s and 25m13s, so the step clock sits above the spread rather than beside it. The clock is on the step, not the job, on purpose: a job-level timeout cancels every remaining step, `if: always()` included, so nothing downstream of it could report what happened.
 - The transcript covers a review that *errored*, not one that was *killed*. `claude-code-action` writes the execution file only after its message loop returns, so a step timeout produces no artifact — and by default the workflow log carries only the `init` and `result` messages, so a timed-out run leaves no evidence of where the time went at all. Two things address that: `API_TIMEOUT_MS` is held below the step timeout so a stuck request fails as an error (which does write a transcript) rather than as a wall-clock kill, and `debug_full_output: true` streams every message to the workflow log, which is written incrementally and survives the kill.
-- A review that does not finish rewrites its own tracking comment into an explicit **"Third Party Review did not complete"** notice naming the reason (missing API key, turn cap, step timeout, mid-run error, or a provider rejection such as a 429 quota error). The "in progress" stub is never the final state, so *no review* can never be mistaken for *no defects found*. Whatever the comment already held is folded into a collapsed block rather than discarded: a run can post findings and *then* be killed, and nothing in the step outcome distinguishes that from an untouched stub.
-- A **provider rejection fails the check.** When the model API refuses the request (quota, credentials), the agent's result is `subtype: success` with `is_error: true` after one turn, so the review step itself succeeds. The workflow reads that verdict from the execution file, posts the notice with the provider's own message, and fails the job, so a run that reviewed nothing can never show as a green check.
+- When the last reviewer does not finish, it rewrites its own tracking comment into an explicit **"Third Party Review did not complete"** notice naming the reason (turn cap, step timeout or hung request, mid-run error, cancellation by a newer push, or a provider rejection such as a 429 quota error). Only that step posts a tracking comment, so only it gets this notice. A Kimi failure appears only in the "Reviewer failover" report, and so does a reviewer with no key, listed as not run. The "in progress" stub is never the final state, so *no review* can never be mistaken for *no defects found*. Whatever the comment already held is folded into a collapsed block rather than discarded: a run can post findings and *then* be killed, and nothing in the step outcome distinguishes that from an untouched stub.
+- A **provider rejection is reported, not hidden.** When the model API refuses the request (quota, credentials), the agent's result is `subtype: success` with `is_error: true` after one turn, so the review step itself succeeds. The workflow reads that verdict from the execution file and puts the provider's own message in the "did not complete" notice. The failover report then lists it, and any Kimi rejection, as quota (moving on quietly) or as a rejection to investigate. As with every reviewer failure, the check itself stays green.
+- The **"Reviewer failover" report** comes from the fallback job, which runs only when Codex didn't post a review. When Codex reviews, there is no report. When the fallback runs, the report always goes to the job summary. It's also posted as a PR comment when something needs investigating or no reviewer produced a review, and in that case it says so in bold, so a run that reviewed nothing never passes silently.
 - The review prompt lives inline in [`.github/workflows/review.yml`](.github/workflows/review.yml) — edit it there and every consuming repo picks up the change (callers pin `@main`).
+
+## Contributing
+
+Issues and pull requests are welcome. CI runs the checker's unit tests and checks this repo's own callers:
+
+```sh
+pip install pyyaml
+python3 -m unittest discover -s scripts -p 'test_*.py'
+python3 scripts/check_workflow_calls.py --callee-root . --no-network --strict \
+  caller.yml .github/workflows/glm-review.yml
+```
+
+## License
+
+No license file yet.
