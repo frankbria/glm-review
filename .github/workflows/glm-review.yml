@@ -45,6 +45,5 @@ jobs:
       pull-requests: write
     # Reviewers run in this order; set any subset. A missing one is skipped.
     secrets:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
       MODEL_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
